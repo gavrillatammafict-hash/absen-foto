@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Absen Foto</title>
+<meta name="claude:search" content="Aplikasi absen berbahasa Indonesia dengan bukti foto selfie. Peserta mengisi nama, mengambil foto, dan mengirim absen; daftar hadir per tanggal bisa diunduh sebagai file Excel.">
+<style>
+:root{--bg:#eaf4f1;--paper:#fff;--ink:#12332d;--mute:#54706a;--line:#bdd8d1;--accent:#0b6e5a;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0e1b19;--paper:#162926;--ink:#e3f2ee;--mute:#99b8b1;--line:#2c4a44;--accent:#62d3b7;--on:#08201b}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0e1b19;--paper:#162926;--ink:#e3f2ee;--mute:#99b8b1;--line:#2c4a44;--accent:#62d3b7;--on:#08201b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:24px 14px}
+h1{font:700 2rem Georgia,serif;margin:0}
+h2{font:700 1.25rem Georgia,serif;margin:28px 0 8px}
+p{color:var(--mute);margin:6px 0 12px}
+section{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:block;font-weight:600;margin-bottom:10px}
+input,button{font:inherit;width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+button{cursor:pointer;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:700}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#preview{width:160px;border-radius:8px;display:block;margin-bottom:10px}
+[hidden]{display:none!important}
+.row{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.row img{width:64px;height:64px;object-fit:cover;border-radius:8px;cursor:zoom-in}
+.row{flex-wrap:wrap}
+.row img.big{width:100%;height:auto;cursor:zoom-out}
+.row button{width:auto;padding:6px 14px;background:var(--paper);color:var(--ink);border-color:var(--line)}
+.row button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+#msg{font-weight:600;color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Absen Foto</h1>
+<p>Masuk, ambil foto di lokasi, lalu kirim. Nama, foto, dan jam absen hanya bisa dilihat oleh Anda dan admin.</p>
+<section id="login">
+<label>Nama atau username <input id="who" maxlength="80" autocomplete="username"></label>
+<label id="passBox" hidden>Password admin <input id="pass" type="password"></label>
+<button id="enter" disabled>Masuk</button>
+<p id="loginMsg" role="status">Menghubungkan…</p>
+</section>
+<button id="logout" hidden>Keluar</button>
+<div id="userView" hidden>
+<section>
+<label>Nama <input id="name" readonly></label>
+<label>Foto bukti hadir <input id="photo" type="file" accept="image/*" capture="user"></label>
+<img id="preview" alt="Pratinjau foto" hidden>
+<button id="send" disabled>Kirim absen</button>
+<div id="msg" role="status">Menghubungkan…</div>
+</section>
+<h2>Riwayat absen saya</h2>
+<div id="mine"></div>
+</div>
+<div id="adminView" hidden>
+<h2>Admin: daftar hadir</h2>
+<p>Data semua peserta hanya tampil untuk pemilik aplikasi dan Editor.</p>
+<label>Tanggal <input type="date" id="date"></label>
+<button id="refresh">Muat ulang daftar</button>
+<div id="list"></div>
+<p id="total"></p>
+<button id="xlsx" disabled>Unduh Excel</button>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const today=()=>{const n=new Date();return new Date(n-n.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+$('date').value=today();
+let db,uid,downloads,photo='',rows=[],busy=false,admin=false,seq=0;
+const ready=()=>$('send').disabled=busy||!db||!uid||!photo||!$('name').value.trim();
+const isAdminName=()=>$('who').value.trim().toLowerCase()==='admin';
+const key=n=>String(n).trim().toLowerCase();
+const hari=id=>db.collection('absen/'+id+'/hari');
+$('who').oninput=()=>$('passBox').hidden=!isAdminName();
+$('enter').onclick=()=>{
+  const who=$('who').value.trim();
+  if(!who)return $('loginMsg').textContent='Isi nama dulu.';
+  if(isAdminName()&&$('pass').value!=='Admin')return $('loginMsg').textContent='Password admin salah.';
+  $('loginMsg').textContent='';$('name').value=isAdminName()?'':who;
+  $('login').hidden=true;$('logout').hidden=false;show(isAdminName());ready();
+};
+$('who').onkeydown=$('pass').onkeydown=e=>{if(e.key==='Enter'&&!$('enter').disabled)$('enter').click()};
+$('logout').onclick=()=>{
+  $('adminView').hidden=$('userView').hidden=$('logout').hidden=true;$('login').hidden=false;
+  $('who').value=$('pass').value=$('name').value=$('photo').value=photo='';
+  $('passBox').hidden=$('preview').hidden=true;$('msg').textContent='';$('mine').replaceChildren();seq++;
+};
+$('photo').onchange=async()=>{
+  photo='';$('preview').hidden=true;ready();
+  const f=$('photo').files[0];if(!f)return;
+  try{
+    const img=await createImageBitmap(f),s=Math.min(1,400/Math.max(img.width,img.height)),c=document.createElement('canvas');
+    c.width=img.width*s;c.height=img.height*s;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    photo=c.toDataURL('image/jpeg',.6);$('preview').src=photo;$('preview').hidden=false;$('msg').textContent='';
+  }catch(e){$('msg').textContent='Foto tidak terbaca. Coba ambil ulang.'}
+  ready();
+};
+$('send').onclick=async()=>{
+  busy=true;ready();$('msg').textContent='Mengirim…';
+  try{
+    const date=today(),name=$('name').value.trim(),ref=db.doc('absen/'+uid+'/hari/'+date+'_'+key(name).replace(/[^a-z0-9]/g,'-'));
+    const old=await hari(uid).where('date','==',date).get();
+    if(old.docs.some(d=>key(d.data().name)===key(name)))$('msg').textContent='Anda sudah absen hari ini.';
+    else{
+      await db.doc('absen/'+uid).set({name});
+      await ref.set({date,name,time:new Date().toLocaleTimeString('id-ID'),photo});
+      $('msg').textContent='Absen terkirim.';mine();
+    }
+  }catch(e){$('msg').textContent='Absen gagal terkirim. Pastikan Anda punya akses untuk mengisi, lalu coba lagi.'}
+  busy=false;ready();
+};
+function row(r,text){
+  const d=document.createElement('div'),i=document.createElement('img'),t=document.createElement('span');
+  d.className='row';
+  if(String(r.photo).startsWith('data:image/jpeg'))i.src=r.photo;
+  i.alt='Foto bukti hadir';i.onclick=()=>i.classList.toggle('big');t.textContent=text;d.append(i,t);return d;
+}
+function render(){
+  $('list').replaceChildren(...rows.map(r=>{
+    const d=row(r,r.name+', pukul '+r.time+' ('+(r.status||'Belum dicek')+')');
+    for(const v of ['Benar','Bohong']){
+      const b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',r.status===v);
+      b.onclick=async()=>{
+        try{await db.doc(r.path).update({status:v});r.status=v;render()}
+        catch(e){$('total').textContent='Penilaian gagal disimpan. Hanya pemilik atau Editor yang bisa menilai.'}
+      };
+      d.append(b);
+    }
+    return d;
+  }));
+  $('total').textContent=rows.length?'Total hadir: '+rows.length:'Belum ada absen pada tanggal ini.';
+  $('xlsx').disabled=!rows.length||!downloads;
+}
+async function mine(){
+  try{
+    const s=await hari(uid).get();
+    const list=s.docs.map(d=>d.data()).filter(r=>key(r.name)===key($('name').value)).sort((a,b)=>b.date.localeCompare(a.date));
+    $('mine').replaceChildren(...list.map(r=>row(r,r.date+', pukul '+r.time+(r.status?' ('+r.status+')':''))));
+    if(!list.length)$('mine').textContent='Belum ada riwayat.';
+  }catch(e){$('mine').textContent='Riwayat tidak bisa dimuat.'}
+}
+async function load(){
+  const n=++seq,date=$('date').value;rows=[];render();$('total').textContent='Memuat…';
+  try{
+    const people=await db.collection('absen').get();
+    const got=await Promise.all(people.docs.map(async p=>{
+      const h=await hari(p.id).where('date','==',date).get();
+      return h.docs.map(d=>({...d.data(),path:'absen/'+p.id+'/hari/'+d.id}));
+    }));
+    if(n!==seq)return;
+    rows=got.flat().sort((a,b)=>String(a.time).localeCompare(String(b.time)));render();
+  }catch(e){if(n===seq)$('total').textContent='Daftar tidak bisa dimuat. Coba lagi.'}
+}
+function show(isAdmin){
+  $('adminView').hidden=!isAdmin;$('userView').hidden=isAdmin;
+  if(isAdmin)load();else if(db&&uid)mine();
+}
+$('date').onchange=load;
+$('refresh').onclick=load;
+$('xlsx').onclick=async()=>{
+  try{
+    const ws=XLSX.utils.aoa_to_sheet([['No','Nama','Tanggal','Jam','Status','Bukti foto'],...rows.map((r,i)=>[i+1,r.name,r.date,r.time,r.status==='Benar'?'Hadir':r.status==='Bohong'?'Tidak Hadir':'Belum dicek',r.photo?'Ada di aplikasi':'Tidak ada'])]);
+    ws['!cols']=[{wch:5},{wch:30},{wch:12},{wch:10},{wch:14},{wch:18}];
+    rows.forEach((r,i)=>{
+      const color={Benar:'1E7D32',Bohong:'C62828'}[r.status];
+      if(color)ws['E'+(i+2)].s={fill:{patternType:'solid',fgColor:{rgb:color}},font:{bold:true,color:{rgb:'FFFFFF'}}};
+    });
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Absensi');
+    await downloads.save({filename:'absen-'+$('date').value+'.xlsx',data:new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})])});
+  }catch(e){$('msg').textContent='File Excel belum tersimpan.'}
+};
+(async()=>{
+  try{
+    const use=n=>window.claude?window.claude.use(n):null;
+    const user=await use('user');uid=user&&await user.id();
+    db=await use('db');
+    Promise.resolve(use('downloads')).then(d=>{downloads=d;$('xlsx').disabled=!rows.length||!d});
+  }catch(e){}
+  $('msg').textContent=db&&uid?'':'Masuk ke akun Claude untuk mengisi absen.';
+  ready();
+  $('enter').disabled=false;$('loginMsg').textContent=db&&uid?'':'Masuk ke akun Claude agar bisa absen.';
+})();
+</script>
+</body>
+</html>
